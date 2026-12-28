@@ -1,5 +1,4 @@
 import { Resend } from "resend";
-import { createClient } from "@supabase/supabase-js";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(req: NextRequest) {
@@ -12,30 +11,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    // ── 1. Save lead to Supabase ──────────────────────────────────────────
-    const supabase = createClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    );
-
-    const { error: dbError } = await supabase.from("leads").insert({
-      name,
-      company: company || null,
-      email,
-      phone: phone || null,
-      country: country || null,
-      interest: interest || null,
-      quantity: quantity || null,
-      message,
-      source: "website",
-    });
-
-    if (dbError) {
-      // Log but don't abort — still try to send email
-      console.error("Supabase insert error:", dbError.message);
-    }
-
-    // ── 2. Send email notification via Resend ─────────────────────────────
+    // Email is the only record of a lead, so a failed send must reach the visitor.
     const resend = new Resend(process.env.RESEND_API_KEY);
 
     const rows = [
@@ -65,7 +41,7 @@ export async function POST(req: NextRequest) {
         </div>
 
         <div style="background:rgba(196,149,42,0.08);border:1px solid rgba(196,149,42,0.25);border-radius:8px;padding:16px 20px;margin-bottom:24px;text-align:center;">
-          <p style="margin:0;color:#d4af37;font-size:13px;letter-spacing:1px;">🔔 New Lead from arsexports.com${dbError ? "" : " · Saved to Database"}</p>
+          <p style="margin:0;color:#d4af37;font-size:13px;letter-spacing:1px;">🔔 New Lead from arsexports.com</p>
         </div>
 
         <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
@@ -83,18 +59,23 @@ export async function POST(req: NextRequest) {
 
         <hr style="border:none;border-top:1px solid rgba(196,149,42,0.15);margin:24px 0 16px;" />
         <p style="color:rgba(232,212,174,0.3);font-size:11px;text-align:center;margin:0;">
-          Submitted via <a href="https://arsexports.com" style="color:#c4952a;text-decoration:none;">arsexports.com</a>${dbError ? " · <span style='color:#f87171'>DB save failed — check Supabase</span>" : ""}
+          Submitted via <a href="https://arsexports.com" style="color:#c4952a;text-decoration:none;">arsexports.com</a>
         </p>
       </div>
     `;
 
-    await resend.emails.send({
+    const { error: emailError } = await resend.emails.send({
       from: "ARS Exports Website <onboarding@resend.dev>",
       to: ["info@arsexports.com"],
       replyTo: email,
       subject: `New Lead: ${name}${country ? ` (${country})` : ""}${interest ? ` — ${interest}` : ""}`,
       html,
     });
+
+    if (emailError) {
+      console.error("Resend send error:", emailError.message);
+      return NextResponse.json({ error: "Failed to send enquiry" }, { status: 502 });
+    }
 
     return NextResponse.json({ success: true });
   } catch (err) {
